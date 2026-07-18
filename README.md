@@ -1,3 +1,11 @@
+My experimental throne fork.
+
+Currently added feature(s):
+- Add geck obfuscation to hysteria2
+- Use latest alpha version for sing-box (1.14.0-alpha47)
+
+---
+
 # Throne (Formerly Nekoray)
 
 Qt based Desktop cross-platform GUI proxy utility, empowered by [Sing-box](https://github.com/SagerNet/sing-box)
