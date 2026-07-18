@@ -18,12 +18,12 @@ import (
 	"os"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/shlex"
 	"github.com/sagernet/sing-box/adapter"
-	"github.com/sagernet/sing-box/experimental/clashapi"
-	"github.com/sagernet/sing-box/experimental/clashapi/trafficontrol"
+	"github.com/sagernet/sing-box/common/trafficcontrol"
 	"github.com/sagernet/sing/common"
 	E "github.com/sagernet/sing/common/exceptions"
 	"github.com/sagernet/sing/service"
@@ -106,11 +106,9 @@ func (s *server) Start(ctx context.Context, in *gen.LoadConfigReq) (out *gen.Err
 		}
 	}()
 
-	if debug {
-		log.Println("Start:", *in.CoreConfig)
-		if in.XrayConfig != nil {
-			log.Println("Start Xray:", *in.XrayConfig)
-		}
+	log.Println("Start:", *in.CoreConfig)
+	if in.XrayConfig != nil {
+		log.Println("Start Xray:", *in.XrayConfig)
 	}
 
 	if boxInstance != nil {
@@ -485,19 +483,54 @@ func (s *server) QueryIPTest(ctx context.Context, in *gen.EmptyReq) (out *gen.Qu
 	return
 }
 
+var lastOutboundUp = make(map[string]int64)
+var lastOutboundDown = make(map[string]int64)
+var outboundMu sync.Mutex
+
+func getOutboundDelta(tm *trafficcontrol.Manager, tag string) (int64, int64) {
+	outboundMu.Lock()
+	defer outboundMu.Unlock()
+
+	var up, down int64
+	for _, c := range tm.Connections() {
+		if c.Outbound == tag {
+			up += c.Upload.Load()
+			down += c.Download.Load()
+		}
+	}
+	for _, c := range tm.ClosedConnections() {
+		if c.Outbound == tag {
+			up += c.Upload.Load()
+			down += c.Download.Load()
+		}
+	}
+
+	lastUp := lastOutboundUp[tag]
+	lastDown := lastOutboundDown[tag]
+
+	deltaUp := up - lastUp
+	deltaDown := down - lastDown
+
+	if deltaUp < 0 {
+		deltaUp = 0
+	}
+	if deltaDown < 0 {
+		deltaDown = 0
+	}
+
+	lastOutboundUp[tag] = up
+	lastOutboundDown[tag] = down
+
+	return deltaUp, deltaDown
+}
+
 func (s *server) QueryStats(ctx context.Context, in *gen.EmptyReq) (out *gen.QueryStatsResp, err error) {
 	out = &gen.QueryStatsResp{}
 	out.Ups = make(map[string]int64)
 	out.Downs = make(map[string]int64)
 	if boxInstance != nil {
-		clash := service.FromContext[adapter.ClashServer](boxInstance.Context())
-		if clash != nil {
-			cApi, ok := clash.(*clashapi.Server)
-			if !ok {
-				log.Println("Failed to assert clash server")
-				err = E.New("invalid clash server type")
-				return
-			}
+		tm := service.PtrFromContext[trafficcontrol.Manager](boxInstance.Context())
+		if tm != nil {
 			outbounds := service.FromContext[adapter.OutboundManager](boxInstance.Context())
 			if outbounds == nil {
 				log.Println("Failed to get outbound manager")
@@ -511,12 +544,12 @@ func (s *server) QueryStats(ctx context.Context, in *gen.EmptyReq) (out *gen.Que
 				return
 			}
 			for _, ob := range outbounds.Outbounds() {
-				u, d := cApi.TrafficManager().TotalOutbound(ob.Tag())
+				u, d := getOutboundDelta(tm, ob.Tag())
 				out.Ups[ob.Tag()] = u
 				out.Downs[ob.Tag()] = d
 			}
 			for _, ep := range endpoints.Endpoints() {
-				u, d := cApi.TrafficManager().TotalOutbound(ep.Tag())
+				u, d := getOutboundDelta(tm, ep.Tag())
 				out.Ups[ep.Tag()] = u
 				out.Downs[ep.Tag()] = d
 			}
@@ -527,7 +560,7 @@ func (s *server) QueryStats(ctx context.Context, in *gen.EmptyReq) (out *gen.Que
 
 // connMetaToProto maps one tracker's metadata into the wire type. Shared by the
 // active and closed lists so both carry identical, enriched fields.
-func connMetaToProto(c *trafficontrol.TrackerMetadata) *gen.ConnectionMetaData {
+func connMetaToProto(c *trafficcontrol.TrackerMetadata) *gen.ConnectionMetaData {
 	process := ""
 	processPath := ""
 	if c.Metadata.ProcessInfo != nil {
@@ -564,15 +597,10 @@ func (s *server) QueryConnections(ctx context.Context, in *gen.EmptyReq) (*gen.Q
 	if boxInstance == nil {
 		return &gen.QueryConnectionsResp{}, nil
 	}
-	clashServer := service.FromContext[adapter.ClashServer](boxInstance.Context())
-	if clashServer == nil {
-		return &gen.QueryConnectionsResp{}, errors.New("no clash server found")
+	tm := service.PtrFromContext[trafficcontrol.Manager](boxInstance.Context())
+	if tm == nil {
+		return &gen.QueryConnectionsResp{}, errors.New("no traffic manager found")
 	}
-	clash, ok := clashServer.(*clashapi.Server)
-	if !ok {
-		return &gen.QueryConnectionsResp{}, errors.New("invalid state, should not be here")
-	}
-	tm := clash.TrafficManager()
 
 	active := make([]*gen.ConnectionMetaData, 0)
 	for _, c := range tm.Connections() {
