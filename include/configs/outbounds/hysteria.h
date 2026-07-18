@@ -23,6 +23,9 @@ namespace Configs
 
         // Hysteria2
         QString password;
+        int min_packet_size;
+        int max_packet_size;
+        QString obfs_type;
 
         std::shared_ptr<TLS> tls = std::make_shared<TLS>();
 

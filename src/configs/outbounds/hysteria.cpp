@@ -112,6 +112,9 @@ namespace Configs {
             if (object.contains("obfs")) {
                 auto obfsObj = object["obfs"].toObject();
                 if (obfsObj.contains("password")) obfs = obfsObj["password"].toString();
+                if (obfsObj.contains("type")) obfs_type = obfsObj["type"].toString();
+                if (obfsObj.contains("min_packet_size")) min_packet_size = obfsObj["min_packet_size"].toInt();
+                if (obfsObj.contains("max_packet_size")) max_packet_size = obfsObj["max_packet_size"].toInt();
             }
             if (object.contains("obfsPassword")) obfs = object["obfsPassword"].toString();
             if (object.contains("password")) password = object["password"].toString();
@@ -273,8 +276,10 @@ namespace Configs {
         } else {
             if (!obfs.isEmpty()) {
                 object["obfs"] = QJsonObject{
-                    {"type", "salamander"},
+                    {"type", obfs_type},
                     {"password", obfs},
+                    {"min_packet_size", min_packet_size},
+                    {"max_packet_size", max_packet_size},
                 };
             }
             if (!password.isEmpty()) object["password"] = password;
@@ -304,8 +309,10 @@ namespace Configs {
         } else {
             if (!obfs.isEmpty()) {
                 object["obfs"] = QJsonObject{
-                    {"type", "salamander"},
+                    {"type", obfs_type},
                     {"password", obfs},
+                    {"min_packet_size", min_packet_size},
+                    {"max_packet_size", max_packet_size},
                 };
             }
             if (!password.isEmpty()) object["password"] = password;
